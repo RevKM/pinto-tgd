@@ -107,7 +107,7 @@ function Quests.LowGear(today)
       local pl = People.View().players[k]
       local ch = pl and pl.chars[id]
       local g
-      if ch and ch.slots then
+      if ch and ns.Player.GearKnown(ch.slots) then
         g = ns.Formula.GearProgress(ch)
       else
         local seen = PintoTGD_DB.inspect and PintoTGD_DB.inspect[name]
@@ -304,8 +304,9 @@ local function hoursOverlap(myMask, k)
   return false
 end
 
--- Names a template's roles. Prefers guildies few quests name this week, strangers, and
--- guildies who play at the same hours. Returns the named character ids, or nil.
+-- Names a template's roles. Prefers guildies few quests name this week, strangers, guildies
+-- who play at the same hours, and characters close in level. Returns the named character
+-- ids, or nil.
 local function nameRoles(t, ctx, used, counts, myMask)
   ctx.named = {}
   local ids = {}
@@ -329,8 +330,9 @@ local function nameRoles(t, ctx, used, counts, myMask)
           end
           if ok then
             local n = counts[k] or 0
+            local apart = math.abs((m.level or ctx.level) - ctx.level)
             local score = n * 10 + (n >= 3 and 100 or 0) + ctx.tie(k) * 3
-              + (hoursOverlap(myMask, k) and 0 or 2) + math.random()
+              + (hoursOverlap(myMask, k) and 0 or 2) + math.min(apart, 30) * 0.2 + math.random()
             if not bestScore or score < bestScore then best, bestScore = c, score end
           end
         end

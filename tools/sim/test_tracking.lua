@@ -1018,42 +1018,38 @@ H.test("a crafted item remembers its profession, from C_TradeSkillUI or an older
   H.eq(#client.errors, 0)
 end)
 
--- A trade window. mine and theirs: { [slot] = { link, count, enchant, quest } }, slot 7
--- being the one whose item isn't traded. As on Forever, our side's values are name, icon,
--- count, quality, enchant, quest item, bound, item id; theirs are name, icon, count,
--- quality, usable, enchant, item id.
-local function tradeWindow(env, mine, theirs)
-  env.GetTradePlayerItemLink = function(i) return mine[i] and mine[i].link end
-  env.GetTradeTargetItemLink = function(i) return theirs[i] and theirs[i].link end
-  env.GetTradePlayerItemInfo = function(i)
-    local it = mine[i]
-    if not it then return nil, nil, 0, 0, nil, false, false, 0 end
-    return "Item", 0, it.count or 1, 1, it.enchant, it.quest or false, false, 0
+-- What the player gave and got, from the log: "20745x1 crafted, 2592x10 materials".
+local KIND_NAMES = { "crafted", "enchant", "materials", "recipe" }
+local function tradesText(ns, dir)
+  local list = {}
+  for _, t in ipairs(ns.Log.Mine().trades) do
+    if t.dir == dir then
+      list[#list + 1] = string.format("%dx%d %s", t.item, t.count, KIND_NAMES[t.kind] or "item")
+    end
   end
-  env.GetTradeTargetItemInfo = function(i)
-    local it = theirs[i]
-    if not it then return nil, nil, 0, 0, nil, nil, 0 end
-    return "Item", 0, it.count or 1, 1, true, it.enchant, 0
-  end
+  return table.concat(list, ", ")
 end
 
+local OIL = "|cnIQ1:|Hitem:20745::::::::40:1484:::::::::|h[Minor Mana Oil]|h|r class:0:8"
+local WOOL = "item:2592 class:7:5"
+
 H.test("a trade with a guildie: materials, and enchants on the item that isn't traded", function()
-  local world, client, env, ns = setup()
+  local world, client, _, ns = setup()
   ns.Trades.Init()
   local TRADE = ns.Pieces.TRADE
-  client.unitMap.NPC = full("Thorn")
   -- Kiri gives Thorn wool cloth, and Thorn enchants Kiri's gloves in slot 7
-  tradeWindow(env, { [1] = { link = "item:2592 class:7:5", count = 10 },
-    [7] = { link = "item:2036", enchant = "Enchant Gloves - Mining" } }, {})
-  client:fire("TRADE_SHOW")
-  client:fire("UI_INFO_MESSAGE", 251, "Trade complete.")
-  client:fire("TRADE_CLOSED")
+  client:openTrade(full("Thorn"))
+  client:offer("mine", 1, { link = WOOL, count = 10 })
+  client:offer("mine", 7, { link = "item:2036", enchant = "Enchant Gloves - Mining" })
+  client:accept(1, 0)
+  client:finishTrade()
   world:run(1)
   -- a quest item in Kiri's slot 7 isn't an enchant; Thorn's chest that Kiri enchants is
-  tradeWindow(env, { [7] = { link = "item:5000", quest = true } },
-    { [7] = { link = "item:2985", enchant = "Enchant Chest - Minor Health" } })
-  client:fire("TRADE_SHOW")
-  client:fire("UI_INFO_MESSAGE", 251, "Trade complete.")
+  client:openTrade(full("Thorn"))
+  client:offer("mine", 7, { link = "item:5000", quest = true })
+  client:offer("theirs", 7, { link = "item:2985", enchant = "Enchant Chest - Minor Health" })
+  client:accept(0, 1)
+  client:finishTrade()
   local trades = ns.Log.Mine().trades
   H.eq(#trades, 3)
   H.eq(trades[1].dir, "out")
@@ -1066,6 +1062,316 @@ H.test("a trade with a guildie: materials, and enchants on the item that isn't t
   H.eq(trades[3].kind, TRADE.enchant)
   H.eq(trades[3].item, 2985)
   H.eq(#client.errors, 0)
+end)
+
+-- Up to 0.1.2 Pinto read the window again when the trade went through. The game has emptied
+-- the player's own side by then, so most trades counted as giving nothing, and no quest with
+-- a trade in it ever finished.
+H.test("what the player gave counts, whoever accepts first, though the game empties their side", function()
+  for _, case in ipairs({
+    { "the player first, then Thorn", { { 1, 0 } } },
+    { "Thorn first, then the player", { { 0, 1 }, { 1, 1 } } },
+    { "the player, then both", { { 1, 0 }, { 1, 1 } } },
+  }) do
+    local _, client, env, ns = setup()
+    ns.Trades.Init()
+    env.PintoTGD_DB.crafted = { [20745] = { prof = "Enchanting", line = 333, at = 0 } }
+    client:openTrade(full("Thorn"))
+    client:offer("mine", 1, { link = OIL, count = 1 })
+    client:offer("mine", 3, { link = WOOL, count = 10 })
+    client:offer("theirs", 2, { link = "item:2770 class:7:7", count = 4 })
+    for _, a in ipairs(case[2]) do client:accept(a[1], a[2]) end
+    client:finishTrade()
+    H.eq(tradesText(ns, "out"), "20745x1 crafted, 2592x10 materials", case[1])
+    H.eq(tradesText(ns, "in"), "2770x4 materials", case[1])
+    -- shared with the guild too: a quest of Thorn's may be waiting for it
+    local day = ns.Store.get(ns.Pieces.id("d", ns.Time.day()))
+    local id = ns.Util.nameId
+    H.ok(day.trades[ns.Pieces.tradeKey(id(full("Kiri")), id(full("Thorn")), ns.Pieces.TRADE.crafted, 20745)], case[1])
+    H.eq(#client.errors, 0)
+  end
+end)
+
+H.test("a trade counts what was agreed: things taken back, swapped, added or shown late", function()
+  local world, client, env, ns = setup()
+  ns.Trades.Init()
+  env.PintoTGD_DB.crafted = { [20745] = { prof = "Enchanting", line = 333, at = 0 } }
+  local function fresh() ns.Log.Mine().trades = {} world:run(1) client:openTrade(full("Thorn")) end
+  -- an oil taken back after an accept isn't given: the accept ends, and the next one counts
+  fresh()
+  client:offer("mine", 1, { link = OIL, count = 1 })
+  client:offer("mine", 2, { link = WOOL, count = 10 })
+  client:accept(1, 0)
+  client:offer("mine", 1, nil)
+  client:accept(0, 0)
+  client:accept(1, 0)
+  client:finishTrade()
+  H.eq(tradesText(ns, "out"), "2592x10 materials", "the oil was taken back")
+  -- the same with the events the other way round, and the stack made bigger
+  fresh()
+  client:offer("mine", 1, { link = OIL, count = 1 })
+  client:offer("mine", 2, { link = WOOL, count = 10 })
+  client:accept(0, 1)
+  client:accept(0, 0)
+  client:offer("mine", 1, nil)
+  client:offer("mine", 2, { link = WOOL, count = 20 })
+  client:accept(0, 1)
+  client:accept(1, 1)
+  client:finishTrade()
+  H.eq(tradesText(ns, "out"), "2592x20 materials")
+  -- the accepts end with the trade itself, after the slots emptied: still given
+  fresh()
+  client:offer("mine", 1, { link = OIL, count = 1 })
+  client:accept(1, 0)
+  client.table.mine[1] = nil
+  client:fire("TRADE_PLAYER_ITEM_CHANGED", 1)
+  client:accept(0, 0)
+  client:finishTrade()
+  H.eq(tradesText(ns, "out"), "20745x1 crafted", "an accept that ends with the trade takes nothing back")
+  -- an item the client hasn't loaded when the trade is accepted, and has a moment later
+  fresh()
+  local ore = { link = "item:2770 class:7:7", count = 4, unknown = true }
+  client:offer("theirs", 1, ore)
+  client:accept(1, 0)
+  ore.unknown = nil
+  client:fire("TRADE_TARGET_ITEM_CHANGED", 1)
+  client:finishTrade()
+  H.eq(tradesText(ns, "in"), "2770x4 materials")
+  -- a trade that's called off gives nothing, and neither does one with someone else
+  fresh()
+  client:offer("mine", 1, { link = OIL, count = 1 })
+  client:accept(1, 0)
+  client:cancelTrade()
+  world:run(1)
+  client:openTrade(full("Stranger"))
+  client:offer("mine", 1, { link = OIL, count = 1 })
+  client:accept(1, 0)
+  client:finishTrade()
+  H.eq(tradesText(ns, "out"), "")
+  H.eq(#client.errors, 0)
+end)
+
+H.test("three trades in a row: the next opens before Pinto is done with the last", function()
+  local world, client, env, ns = setup()
+  ns.Trades.Init()
+  env.PintoTGD_DB.crafted = { [20745] = { prof = "Enchanting", line = 333, at = 0 } }
+  for _, n in ipairs({ "Bram", "Ash" }) do
+    ns.Roster.members[full(n)] = { name = full(n), rankIndex = 2, level = 30, online = true, note = "" }
+  end
+  for _, n in ipairs({ "Thorn", "Bram", "Ash" }) do
+    client:openTrade(full(n))
+    world:run(0.4)
+    client:offer("mine", 1, { link = OIL, count = 1 })
+    client:accept(1, 0)
+    client:finishTrade()
+  end
+  local who = {}
+  for _, t in ipairs(ns.Log.Mine().trades) do who[#who + 1] = t.who end
+  H.eq(table.concat(who, ", "), full("Thorn") .. ", " .. full("Bram") .. ", " .. full("Ash"))
+  H.eq(#client.errors, 0)
+end)
+
+H.test("leather an account has crafted is something crafted, and a material all the same", function()
+  local _, client, env, ns = setup()
+  ns.Trades.Init()
+  env.PintoTGD_DB.crafted = { [2319] = { prof = "Leatherworking", line = 165, at = 0 } }
+  client:openTrade(full("Thorn"))
+  client:offer("mine", 1, { link = "item:2319 class:7:6", count = 20 })
+  client:accept(1, 0)
+  client:finishTrade()
+  H.eq(tradesText(ns, "out"), "2319x20 crafted")
+  local ctx = ns.Quests.Context(full("Kiri"), ns.Quests.Week())
+  ctx.vars = {}
+  H.eq((ns.Blocks.goals.give(ctx, { kind = "crafted" })), true)
+  H.eq((ns.Blocks.goals.give(ctx, { kind = "materials", count = 20 })), true, "20 leather given are 20 materials")
+  H.eq((ns.Blocks.goals.give(ctx, { kind = "recipe" })), false)
+  H.eq(#client.errors, 0)
+end)
+
+H.test("the trace keeps the last trades: the game's steps, what counted and what was left, without names", function()
+  local world, client, env, ns = setup()
+  ns.Trades.Init()
+  client:openTrade(full("Thorn"))
+  client:offer("mine", 1, { link = OIL, count = 2 })
+  client:offer("theirs", 1, { link = WOOL, count = 3 })
+  client:accept(1, 0)
+  client:finishTrade()
+  local list = env.PintoTGD_DB.trace.trades
+  H.eq(#list, 1)
+  local t = list[1]
+  H.eq(table.concat(t.steps, "; "), "open; mine 1 item; theirs 1 item; accept 1/0; mine 1 empty; complete")
+  H.eq(t.gave, "20745x2")
+  H.eq(t.got, "2592x3")
+  H.eq(t.left, "", "the window shows nothing given at the end")
+  H.eq(t.member, true)
+  H.eq(t.kind, "none")
+  H.ok(not dump(list):find("Thorn", 1, true) and not dump(list):find("Kiri", 1, true), "no names")
+  -- a trade with someone else is traced as one, and only the newest 20 are kept
+  for _ = 1, 25 do
+    world:run(1)
+    client:openTrade(full("Stranger"))
+    client:accept(0, 1)
+    client:finishTrade()
+  end
+  H.eq(#list, 20)
+  H.eq(list[20].member, false)
+  -- a fault in the trace never stops the tracking
+  local handled = 0
+  env.geterrorhandler = function() return function() handled = handled + 1 end end
+  local note = ns.Trace.Trade
+  ns.Trace.Trade = function() error("broken trace") end
+  world:run(1)
+  client:openTrade(full("Thorn"))
+  client:offer("mine", 1, { link = WOOL, count = 1 })
+  client:accept(1, 0)
+  client:finishTrade()
+  ns.Trace.Trade = note
+  H.eq(handled, 1)
+  H.eq(tradesText(ns, "out"), "2592x1 materials")
+  H.eq(#client.errors, 0)
+end)
+
+H.test("every camp item the client has sets up a camp: the Iron Oven and either side's Faction Banner too", function()
+  local world, client, _, ns = setup()
+  local n = 0
+  for _, feature in ipairs({ 1307226, 1307239, 1307240, 1307257 }) do
+    client:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast", 1307227)   -- a Basic Campfire
+    client:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast", feature)
+    n = n + 1
+    H.eq(#moments(ns, "camp"), n, "feature " .. feature)
+    world:run(1)
+  end
+  H.eq(#client.errors, 0)
+end)
+
+H.test("an invite counts when the inviter is in a dungeon and only the roster shows who joined", function()
+  local world, client, env, ns = setup()
+  env.ERR_GUILD_INVITE_S = "You have invited %s to join your guild."
+  env.ERR_GUILD_JOIN_S = "%s has joined the guild."
+  ns.Guild.Init()
+  local today = ns.Time.day()
+  local JOIN = ns.Pieces.JOIN
+  -- an old member with the same first name as the one invited: first names repeat
+  local old, new = wow.NAMES == "realm" and "Nissin-Elsewhere" or "Nissin Oldhand", full("Nissin")
+  ns.Store.NoteJoins({ { name = old, day = today - 40, how = JOIN.message } }, today)
+  client:fire("CHAT_MSG_SYSTEM", "You have invited Nissin to join your guild.")
+  local function scan(...)
+    for _, n in ipairs({ ... }) do ns.Roster.members[n] = { name = n, rankIndex = 2, level = 10, online = true, note = "" } end
+    ns.Events.Fire("PINTO_ROSTER", ns.Roster.members)
+  end
+  scan(old)
+  H.eq(#moments(ns, "invite"), 0, "the old member isn't the one invited")
+  -- the game's join message is hidden in here
+  client.instance = { kind = "party", id = 36 }
+  client:fire("CHAT_MSG_SYSTEM", wow.secret())
+  scan(new)
+  H.eq(#moments(ns, "invite"), 0, "not known since when they're a member")
+  -- another guildie's Pinto heard them join and told the guild
+  ns.Store.NoteJoins({ { name = new, day = today, how = JOIN.message } }, today)
+  scan()
+  H.eq(#moments(ns, "invite"), 1)
+  scan()
+  H.eq(#moments(ns, "invite"), 1, "once")
+  -- nobody invited: the roster's new faces are someone else's
+  ns.Store.NoteJoins({ { name = full("Pip"), day = today, how = JOIN.message } }, today)
+  scan(full("Pip"))
+  H.eq(#moments(ns, "invite"), 1)
+  H.eq(#client.errors, 0)
+end)
+
+H.test("the guild bank's word may come a few seconds after the item leaves the bags", function()
+  local world, client, env, ns = setup()
+  ns.Guild.Init()
+  local counts = { [4245] = 3 }
+  env.GetItemCount = function(id) return counts[id] or 0 end
+  env.PintoTGD_DB.crafted = { [4245] = { prof = "Tailoring", at = 0 } }
+  client:fire("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 10)
+  counts[4245] = 2
+  client:fire("BAG_UPDATE_DELAYED")
+  world:run(2.2)
+  H.eq(#moments(ns, "deposit"), 0)
+  client:fire("GUILDBANKBAGSLOTS_CHANGED")
+  world:run(1)
+  H.eq(#moments(ns, "deposit"), 1)
+  H.eq(moments(ns, "deposit")[1].count, 1)
+  -- one that goes elsewhere: after 4 seconds without the bank changing, it wasn't a deposit
+  counts[4245] = 1
+  client:fire("BAG_UPDATE_DELAYED")
+  world:run(6)
+  client:fire("GUILDBANKBAGSLOTS_CHANGED")
+  world:run(1)
+  H.eq(#moments(ns, "deposit"), 1)
+  H.eq(#client.errors, 0)
+end)
+
+H.test("gear, gold and professions survive a logout, when the client no longer knows them", function()
+  for _, professions in ipairs({ true, false }) do
+    local world = wow.world({ seed = 13 })
+    world:addMember(full("Kiri"), { rankIndex = 0, level = 40 })
+    local kiri = world:client(full("Kiri"), { professions = professions })
+    kiri.gear = { [1] = "item:1 ilvl:40", [5] = "item:5 ilvl:44" }
+    kiri.skills = { { name = "Enchanting", rank = 160 }, { name = "Skinning", rank = 247 }, { name = "Cooking", rank = 4 } }
+    kiri.copper = 120000
+    kiri:login()
+    world:run(30)
+    local function check(c, when)
+      H.eq(c.level, 40, when)
+      H.eq(c.slots[1], 40, when)
+      H.eq(#c.prof, 2, when)
+      H.eq(c.prof[1].skill, 160, when)
+      H.eq(c.cook, 4, when)
+      H.eq(c.copper, 120000, when)
+    end
+    check(kiri.env.PintoTGD_DB.chars[full("Kiri")], "playing")
+    kiri:logout()
+    check(kiri.saved.chars[full("Kiri")], "saved at logout")
+    -- back in: everything read again before the client has loaded the character keeps too,
+    -- and what changed is taken over
+    kiri:login()
+    kiri.leaving = true
+    kiri.ns.Player.Refresh()
+    check(kiri.env.PintoTGD_DB.chars[full("Kiri")], "while loading")
+    kiri.leaving = false
+    kiri.skills[1].rank, kiri.copper, kiri.gear[1] = 165, 0, "item:1 ilvl:48"
+    kiri.ns.Player.Refresh()
+    local c = kiri.env.PintoTGD_DB.chars[full("Kiri")]
+    H.eq(c.prof[1].skill, 165)
+    H.eq(c.copper, 0, "all of it spent")
+    H.eq(c.slots[1], 48)
+    H.eq(#kiri.errors, 0)
+  end
+end)
+
+H.test("something a guildie made and traded to you counts for your quest: their Pinto tells the guild", function()
+  local world = wow.world({ seed = 14 })
+  world:addMember(full("Kiri"), { rankIndex = 0 })
+  world:addMember(full("Thorn"))
+  local kiri, thorn = world:client(full("Kiri")), world:client(full("Thorn"))
+  kiri:login()
+  thorn:login()
+  world:run(60)
+  local ns = kiri.ns
+  local function received()
+    local ctx = ns.Quests.Context(ns.me, ns.Quests.Week())
+    ctx.named.X = ns.People.PlayerOf(ns.Util.nameId(full("Thorn")))
+    return (ns.Blocks.goals.receive(ctx, { from = "X", kind = "crafted" }))
+  end
+  thorn.tradeSkill = "Enchanting"
+  thorn:fire("CHAT_MSG_LOOT", "You create: " .. OIL .. ".")
+  H.eq(received(), false)
+  -- the same trade, as each side's client sees it
+  kiri:openTrade(full("Thorn"))
+  thorn:openTrade(full("Kiri"))
+  thorn:offer("mine", 1, { link = OIL, count = 1 })
+  kiri:offer("theirs", 1, { link = OIL, count = 1 })
+  thorn:accept(1, 0)
+  kiri:accept(0, 1)
+  kiri:accept(1, 1)
+  thorn:finishTrade()
+  kiri:finishTrade()
+  world:run(90)   -- new facts go out in batches, within a minute
+  H.eq(received(), true)
+  H.eq(#kiri.errors + #thorn.errors, 0)
 end)
 
 H.test("only the player's own casts reach Pinto: other units' come with their spell hidden", function()

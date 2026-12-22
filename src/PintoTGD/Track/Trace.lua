@@ -4,7 +4,8 @@
 --
 -- PintoTGD_DB.trace = { v = 1, inside = { sample, ... }, outside = { sample, ... },
 --   bosses = { [encounter id] = { name, kind, inst, zone, kills, wipes, unclear, t } },
---   signals = { { visit, me, place, t, last, lines, more, counts = { [answer] = n } }, ... } }
+--   signals = { { visit, me, place, t, last, lines, more, counts = { [answer] = n } }, ... },
+--   trades = { { t, kind, member, steps = { text, ... }, gave, got, left }, ... } }
 -- sample = { t, last, n, visit, why, me, place, combat, boss, units = { text, ... }, others }
 -- units: each guildie's answers and Pinto's verdict. Anyone else in the group is only
 -- counted (others), with the shape of their name, not the name.
@@ -17,6 +18,10 @@
 -- (who: guildie, other or unnamed; the player's own state; the unit's answers, with its
 -- map and roster zone against the player's; and the game's own word on its guild). They
 -- show which answers can be relied on in a place, in a group of strangers too.
+-- trades: the last trades that went through, with the game's events in the order they came
+-- ("mine 1 item", "accept 1/0", "mine 1 empty", "complete"), what Pinto counted as given
+-- (gave) and received (got), and what the window still showed as given at the end (left).
+-- member: whether it was with a guildie; no names.
 local ADDON, ns = ...
 
 local Trace = {}
@@ -30,6 +35,7 @@ local MAX_UNITS = 12    -- guildies written out per sample
 local MAX_BOSSES = 150
 local MAX_VISITS = 20   -- visits whose answers are counted
 local MAX_LINES = 100   -- distinct answers listed per visit; any beyond are only counted
+local MAX_TRADES = 20
 
 local visit, visitKey = 0, nil
 
@@ -41,6 +47,7 @@ local function db()
   end
   -- the counts came after the first traces were saved
   if type(t.signals) ~= "table" then t.signals = {} end
+  if type(t.trades) ~= "table" then t.trades = {} end
   return t
 end
 
@@ -161,6 +168,25 @@ function Trace.Note(why)
   end
   list[#list + 1] = sample
   while #list > KEEP[inside and "inside" or "outside"] do table.remove(list, 1) end
+end
+
+-- A side of a trade as text: "20745x1, 2592x10".
+local function itemsText(side)
+  local list = {}
+  for i = 1, 6 do
+    local it = side[i]
+    if it then list[#list + 1] = string.format("%sx%s", tostring(Compat.ItemID(it.link) or "?"), tostring(it.count)) end
+  end
+  return table.concat(list, ", ")
+end
+
+-- A trade that went through (Track/Trades.lua): the steps it took, the offer Pinto counted
+-- and what the window shows at the end.
+function Trace.Trade(steps, member, offer, now)
+  local list = db().trades
+  list[#list + 1] = { t = Time.now(), kind = Compat.InstanceKind(), member = member, steps = steps,
+    gave = itemsText(offer.mine), got = itemsText(offer.theirs), left = itemsText(now.mine) }
+  while #list > MAX_TRADES do table.remove(list, 1) end
 end
 
 -- Boss fights: where each one happened, as the game put it. A boss the game won't name

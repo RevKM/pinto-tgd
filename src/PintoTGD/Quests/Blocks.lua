@@ -66,10 +66,11 @@ local function runMembers(s)
   return s.members
 end
 
--- Goals: each returns done, have, need, evidence ---------------------------------------
+-- Goals: each returns done, have, need, evidence, what ---------------------------------
 -- Evidence is the group that met the goal: a group session, or { members = {name=true} }
 -- with the guildies who took part. The completion keeps its members (for witnesses and
--- the new-member bonus).
+-- the new-member bonus). what: what have and need count, where the block's own word for it
+-- (Blocks.COUNTS) doesn't fit.
 
 Blocks.goals = {}
 local G = Blocks.goals
@@ -151,6 +152,7 @@ end
 G.dungeon = function(ctx, p)
   local runs, evidence = 0, nil
   local needRuns = p.count or 1
+  local gifts, gifted = nil, 0   -- of the run that came closest: who needs a potion, and who got one
   for _, s in ipairs(ctx.log.groups) do
     if isRun(s) then
       local members = runMembers(s)
@@ -172,18 +174,19 @@ G.dungeon = function(ctx, p)
         ok = n >= p.bandaged
       end
       if ok and p.gave == "potion" then
+        local n = 0
         for k in pairs(keys) do
           if k ~= ctx.meKey then
-            local gave = false
             for _, tr in ipairs(ctx.log.trades) do
               if tr.dir == "out" and tr.day == s.day and tr.tags and tr.tags.potion and keyOf(tr.who) == k then
-                gave = true
+                n = n + 1
                 break
               end
             end
-            if not gave then ok = false break end
           end
         end
+        ok = n >= total
+        if not gifts or n > gifted then gifts, gifted = total, n end
       end
       if ok then
         runs = runs + 1
@@ -191,6 +194,8 @@ G.dungeon = function(ctx, p)
       end
     end
   end
+  -- the run is done, but not everyone in it has a potion yet: that's the progress
+  if runs == 0 and gifts then return false, gifted, gifts, nil, "potions" end
   return runs >= needRuns, math.min(runs, needRuns), needRuns, evidence
 end
 
@@ -262,7 +267,7 @@ function Blocks.WornLevel(fullName, equipLoc)
   local k = People.PlayerOf(id)
   local pl = People.View().players[k]
   local ch = pl and pl.chars[id]
-  local gear = ch and ch.slots
+  local gear = ch and ns.Player.GearKnown(ch.slots) and ch.slots or nil
   if not gear then
     local seen = PintoTGD_DB.inspect and PintoTGD_DB.inspect[fullName]
     gear = seen and seen.slots
@@ -276,11 +281,18 @@ function Blocks.WornLevel(fullName, equipLoc)
   return low
 end
 
+-- Whether a trade is of a kind. Leather and metal bars this account has crafted count as
+-- something crafted, and they're materials all the same.
+local function ofKind(tr, kind)
+  if not kind or tr.kind == kind then return true end
+  return kind == TRADE.materials and tr.kind == TRADE.crafted and tr.tags ~= nil and tr.tags.material ~= nil
+end
+
 G.give = function(ctx, p)
   local kind = KIND_CODE[p.kind]
   local who, count = {}, 0
   for _, tr in ipairs(ctx.log.trades) do
-    if tr.dir == "out" and (not kind or tr.kind == kind) then
+    if tr.dir == "out" and ofKind(tr, kind) then
       local ok = true
       for _, tag in ipairs(p.tags or {}) do
         if not (tr.tags and tr.tags[tag]) then ok = false end
@@ -305,9 +317,10 @@ G.give = function(ctx, p)
   local people = 0
   for _ in pairs(who) do people = people + 1 end
   if p.bind then ctx.vars[p.bind] = who end
-  if p.distinct then return people >= p.distinct, math.min(people, p.distinct), p.distinct end
-  if p.count then return count >= p.count, math.min(count, p.count), p.count end
-  return people >= 1, math.min(people, 1), 1
+  local what = p.kind == "enchant" and "enchanted" or nil
+  if p.distinct then return people >= p.distinct, math.min(people, p.distinct), p.distinct, nil, what end
+  if p.count then return count >= p.count, math.min(count, p.count), p.count, nil, what end
+  return people >= 1, math.min(people, 1), 1, nil, what
 end
 
 G.receive = function(ctx, p)
@@ -377,9 +390,15 @@ N.profession = function(ctx, list)
   return false
 end
 N.secondary = function(ctx, which) return (ctx.skills[which] or 0) > 0 end
-N.exists = function(ctx, role)
+-- Someone who fills the role was online in the last 3 days. With near, on a character
+-- within that many levels of this one, so there's someone to play with. (0.1.2 and older
+-- don't know near and take anyone.)
+N.exists = function(ctx, role, near)
   for name, m in pairs(ns.Roster.members) do
-    if (m.online or (m.lastOnlineDays or 99) <= 3) and fills(ctx, role, keyOf(name)) then return true end
+    if (m.online or (m.lastOnlineDays or 99) <= 3)
+      and (not near or math.abs((m.level or 0) - ctx.level) <= near) and fills(ctx, role, keyOf(name)) then
+      return true
+    end
   end
   return false
 end
@@ -496,13 +515,18 @@ function Blocks.Supports(t)
   return #(t.goal or {}) > 0
 end
 
--- Evaluates a quest's goal. Returns done, progress ({have, need} per block), evidence.
+-- What each block counts, for the progress of a quest with several parts.
+Blocks.COUNTS = { turnins = "turned in", levelup = "levels", group = "grouped", dungeon = "dungeon", distinct = "guildies",
+  days = "days", gather = "gathered", give = "traded", receive = "received", camp = "camps", dance = "dances",
+  jolly = "cheers", invite = "invited", deposit = "put in the bank" }
+
+-- Evaluates a quest's goal. Returns done, progress ({have, need, what} per block), evidence.
 function Blocks.Evaluate(t, ctx)
   ctx.vars = {}
   local done, progress, evidence = true, {}, nil
   for i, b in ipairs(t.goal) do
-    local ok, have, need, ev = G[b[1]](ctx, b[2] or {})
-    progress[i] = { have = have or 0, need = need or 1 }
+    local ok, have, need, ev, what = G[b[1]](ctx, b[2] or {})
+    progress[i] = { have = have or 0, need = need or 1, what = what or Blocks.COUNTS[b[1]] }
     if ev then evidence = ev end
     if not ok then done = false end
   end

@@ -513,8 +513,8 @@ H.test("test tools: a character's quests for the week can be rolled again", func
   ns.Build.testTools = true
 end)
 
--- From the game's events to finished quests. Last in this file: it starts the tracking,
--- which then keeps running for this client.
+-- From the game's events to finished quests. It starts the tracking, which then keeps
+-- running for this client.
 H.test("a full run of a dungeon the game gives no maps for finishes the dungeon quests", function()
   local today = GO + 2
   setup(today)
@@ -551,6 +551,273 @@ H.test("a full run of a dungeon the game gives no maps for finishes the dungeon 
   client.group, client.unitMap = {}, {}
   client.instance, client.noMaps, client.zone = { kind = "none", id = 0 }, false, nil
   H.eq(#client.errors, 0)
+end)
+
+-- Every quest with a trade in it, played through the game's own events. Up to 0.1.2, 60 of
+-- them were rolled and not one finished. The tracking runs since the test above.
+H.test("the quests with a trade in them finish, from the game's events", function()
+  local today = GO + 16
+  local me = Util.nameId(ns.me)
+  local OIL = { link = "|Hitem:20745::::::::40:::::::::|h[Minor Mana Oil]|h class:0:8" }
+  local POTION = { link = "|Hitem:858::::::::40:::::::::|h[Lesser Healing Potion]|h class:0:1", count = 2 }
+  local DISH = { link = "|Hitem:17222::::::::40:::::::::|h[Spider Sausage]|h class:0:5", count = 4 }
+  local BAG = { link = "|Hitem:4238::::::::40:::::::::|h[Linen Bag]|h class:1:0 equip:INVTYPE_BAG" }
+  local BOOTS = { link = "|Hitem:4315::::::::40:::::::::|h[Reinforced Woolen Shoulders]|h class:4:1 equip:INVTYPE_SHOULDER ilvl:24" }
+  local CLOTH = { link = "|Hitem:2592::::::::40:::::::::|h[Wool Cloth]|h class:7:5", count = 20 }
+  local PATTERN = { link = "|Hitem:7976::::::::40:::::::::|h[Plans: Mithril Shield Spike]|h class:9:4" }
+  ns.Trades.Init()
+
+  local function group(names)
+    client.group, client.unitMap = {}, {}
+    for i, n in ipairs(names) do
+      client.group[i] = full(n)
+      client.unitMap["party" .. i] = full(n)
+    end
+    client:fire("GROUP_ROSTER_UPDATE")
+    world:run(20)
+  end
+  -- something crafted, noted from the game's own message
+  local function craft(item, profession)
+    client.tradeSkill = profession
+    client:fire("CHAT_MSG_LOOT", "You create: " .. item.link .. ".")
+    client.tradeSkill = nil
+  end
+  local function give(who, item, slot)
+    client:openTrade(full(who))
+    client:offer(slot == 7 and "theirs" or "mine", slot or 1, Util.copy(item))
+    client:accept(1, 0)
+    client:finishTrade()
+    world:run(1)
+  end
+  local function questing(names)
+    group(names)
+    client:fire("UI_INFO_MESSAGE", 315, "Plague Spreader slain: 1/20")
+    world:run(720)
+  end
+  -- City of Dalaran on a German client: 12 minutes, two bosses, the last known by its id
+  local function dungeon(names)
+    group(names)
+    client.instance, client.noMaps, client.zone = { kind = "party", id = 2959 }, true, "City of Dalaran"
+    client:fire("ZONE_CHANGED_NEW_AREA")
+    world:run(720)
+    client:fire("ENCOUNTER_END", 3298, "Arkane Anomalie", 1, 5, 1)
+    client:fire("ENCOUNTER_END", 3303, "Schemen des Erzmagiers", 1, 5, 1)
+    world:run(5)
+    client.instance, client.noMaps, client.zone = { kind = "none", id = 0 }, false, nil
+  end
+  local function card(name, level, ilvl)
+    local slots = {}
+    for i = 1, #Pieces.GEAR_SLOTS do slots[i] = ilvl end
+    Store.SetCard(Util.nameId(full(name)) % 100000, { updated = Time.now(), player = Util.nameId(full(name)) % 100000, version = "0.1.3",
+      dataVersion = 1, hours = 0, gold = 0, chars = { { name = full(name), level = level, slots = slots, prof = {}, cook = 0, aid = 0, fish = 0 } } })
+  end
+
+  local three, four = { "Thorn", "Bram", "Ash" }, { "Thorn", "Bram", "Ash", "Wren" }
+  local cases = {
+    { t = 2, named = { "Thorn" }, function() craft(OIL, "Enchanting") give("Thorn", OIL) end, function() questing({ "Thorn" }) end },
+    -- Thorn makes it and trades it to Kiri: Thorn's own Pinto tells the guild
+    { t = 201, named = { "Thorn" }, function()
+      Store.AddTrade(Time.day(), full("Thorn"), ns.me, Pieces.TRADE.crafted, 2580, 1, 77) end, function() group({ "Thorn" }) world:run(720) end },
+    { t = 202, named = { "Thorn" }, function() give("Thorn", PATTERN) end, function() questing({ "Thorn" }) end },
+    { t = 203, named = { "Thorn" }, function()
+      group({ "Thorn" })
+      client:fire("CHAT_MSG_LOOT", "You receive loot: |Hitem:2592::::::::40:::::::::|h[Wool Cloth]|h class:7:5x20.") end,
+      function() give("Thorn", CLOTH) end },
+    { t = 206, function() craft(BAG, "Tailoring") give("Quill", BAG) end, function() questing({ "Quill" }) end },
+    { t = 207, function() craft(BOOTS, "Tailoring") give("Thorn", BOOTS) end, function() dungeon({ "Thorn", "Bram" }) end },
+    { t = 208, function()
+      give("Thorn", { link = "|Hitem:2985|h[Chest]|h class:4:3", enchant = "Enchant Chest - Minor Health" }, 7)
+      give("Bram", { link = "|Hitem:2986|h[Boots]|h class:4:3", enchant = "Enchant Boots - Minor Agility" }, 7) end,
+      function() dungeon({ "Thorn", "Bram" }) end },
+    { t = 210, function() craft(DISH, "Cooking") for _, n in ipairs(three) do give(n, DISH) end end, function() questing(three) end },
+    -- the guild's reports: mana oil for 3 guildies and a dungeon with them, and potions for
+    -- a full party on the day of the run
+    { t = 211, function() craft(OIL, "Enchanting") for _, n in ipairs(three) do give(n, OIL) end end, function() dungeon(three) end },
+    { t = 212, function() craft(POTION, "Alchemy") for _, n in ipairs(four) do give(n, POTION) end end, function() dungeon(four) end },
+  }
+  for _, case in ipairs(cases) do
+    client.group, client.unitMap = {}, {}
+    setup(today)
+    world:run(60)
+    addNewMember(today)
+    env.PintoTGD_DB.crafted = {}
+    card("Thorn", 31, 5) card("Bram", 32, 32) card("Ash", 34, 34)
+    ns.Events.Fire("PINTO_DATA_CHANGED", nil, "test")
+    local named = {}
+    for i, n in ipairs(case.named or {}) do named[i] = Util.nameId(full(n)) end
+    Store.SetQuestSet(Time.week(today), ns.me, { created = 1, author = 1, pack = Pack.Newest(),
+      quests = { { t = case.t, worth = 2, named = named }, { t = 113, worth = 2, named = {} }, { t = 114, worth = 2, named = {} },
+        { t = 214, worth = 1, named = {} }, { t = 115, worth = 2, named = {} } } })
+    local function done() return Quests.Piece().done[Pieces.doneKey(me, 1)] ~= nil end
+    for step, play in ipairs(case) do
+      play()
+      Quests.Check()
+      H.eq(done(), step == #case, string.format("quest %d after step %d of %d", case.t, step, #case))
+    end
+  end
+  client.group, client.unitMap = {}, {}
+  H.eq(#client.errors, 0, tostring(client.errors[1]))
+end)
+
+H.test("a quest with several parts says how far each one is, and who still needs a potion", function()
+  local today = GO + 16
+  setup(today)
+  Store.SetQuestSet(Time.week(today), ns.me, { created = 1, author = 1, pack = Pack.Newest(),
+    quests = { { t = 211, worth = 3, named = {} }, { t = 212, worth = 3, named = {} }, { t = 101, worth = 1, named = {} },
+      { t = 208, worth = 2, named = {} }, { t = 115, worth = 2, named = {} } } })
+  local function progress(slot)
+    local list = {}
+    for i, p in ipairs(Quests.progress[slot]) do list[i] = string.format("%s %d/%d", tostring(p.what), p.have, p.need) end
+    return table.concat(list, ", ")
+  end
+  local function potion(n)
+    Log.AddTrade("out", full(n), Pieces.TRADE.crafted, 858, 2, { potion = true })
+  end
+  potion("Thorn")
+  Quests.Check()
+  H.eq(progress(1), "traded 1/3, grouped 0/3")
+  H.eq(progress(2), "dungeon 0/1", "no run yet")
+  H.eq(progress(3), "turned in 0/5")
+  H.eq(progress(4), "enchanted 0/2, dungeon 0/1")
+  -- a full party's run, with 2 of the 4 given a potion so far
+  potion("Bram")
+  local s = Log.Session(Pieces.ACT.dungeon, 2959)
+  for _, n in ipairs({ "Thorn", "Bram", "Ash", "Wren" }) do s.members[full(n)], s.finalMembers[full(n)] = true, true end
+  s.final, s.bosses = true, 6
+  Quests.Check()
+  H.eq(progress(1), "traded 2/3, grouped 2/3")
+  H.eq(progress(2), "potions 2/4")
+  potion("Ash")
+  Quests.Check()
+  H.eq(progress(2), "potions 3/4")
+  potion("Wren")
+  Quests.Check()
+  H.ok(Quests.Piece().done[Pieces.doneKey(Util.nameId(ns.me), 2)], "everyone in the run has a potion")
+end)
+
+H.test("every dungeon's last boss is known by its id, whatever the client's language calls it", function()
+  setup(GO + 2)
+  -- the ids are the client's own (its DungeonEncounter table, build 1.60.1.71542)
+  for name, ids in pairs({
+    ["Ragefire Chasm"] = { 2733, 2734, 2735 }, ["Wailing Caverns"] = { 592 }, ["Deadmines"] = { 2747 },
+    ["Shadowfang Keep"] = { 2755 }, ["Blackfathom Deeps"] = { 2767, 2891, 2910 }, ["Stormwind Stockade"] = { 2760 },
+    ["Gnomeregan"] = { 2772, 2940 }, ["Razorfen Kraul"] = { 2778 }, ["Scarlet Monastery"] = { 2779, 447, 448, 450 },
+    ["Razorfen Downs"] = { 2785 }, ["Uldaman"] = { 554 }, ["Zul'Farrak"] = { 600 }, ["Maraudon"] = { 429 },
+    ["Sunken Temple"] = { 493, 2959, 3584 }, ["Blackrock Depths"] = { 2790 }, ["Blackrock Spire"] = { 275, 3069 },
+    ["Dire Maul"] = { 346, 361, 368 }, ["Scholomance"] = { 2801 }, ["Stratholme"] = { 478, 484 },
+    ["The Hall of Thanes"] = { 3496 }, ["Ruins of Lordaeron"] = { 3354 }, ["Excavation Site: Wetlands"] = { 3482 },
+    ["City of Dalaran"] = { 3303 }, ["The Drowned City"] = { 3479 }, ["Krol'dok Stronghold"] = { 3451 },
+    ["Alcaz Prison"] = { 3409 }, ["Blackmaw Hold"] = { 3334 }, ["The Shaper's Terrace"] = { 3502 },
+  }) do
+    for _, id in ipairs(ids) do H.ok(Blocks.IsFinalBoss(id, "Unbekannt"), name .. ": " .. id) end
+  end
+  -- bosses on the way there aren't
+  for _, id in ipairs({ 2741, 3298, 3450, 3480, 3474, 591 }) do H.eq(Blocks.IsFinalBoss(id, "Unbekannt"), false, "boss " .. id) end
+end)
+
+-- Gives guildies these levels, and each of them Pinto, a craft and a use for materials.
+local function crafters(levels)
+  for n, level in pairs(levels) do
+    Roster.members[full(n)].level = level
+    Store.SetCard(Util.nameId(full(n)) % 100000, { updated = Time.now(), player = Util.nameId(full(n)) % 100000, version = "0.1.3",
+      dataVersion = 1, hours = 0, gold = 0, chars = { { name = full(n), level = level, slots = {}, prof = { { id = 9, skill = 50 } },
+        cook = 0, aid = 0, fish = 0 } } })
+  end
+  ns.Events.Fire("PINTO_DATA_CHANGED", nil, "test")
+end
+
+H.test("quests name guildies around the character's own level", function()
+  local week = afterCalibration()
+  local pack = Pack.Get(Pack.Newest())
+  -- Kiri is level 35. Three guildies are close, the others 60 or just starting
+  local levels = { Kiri = 35, Thorn = 33, Bram = 37, Ash = 40, Wren = 60, Moss = 60, Fern = 8, Rook = 12, Nox = 60, Pip = 5 }
+  crafters(levels)
+  local seen, kinds = 0, {}
+  for _ = 1, 150 do
+    for _, q in ipairs(Quests.Roll(week).quests) do
+      for _, id in ipairs(q.named) do
+        local apart = math.abs(levels[ns.People.Name(id):match("^%a+")] - 35)
+        H.ok(apart <= 10, string.format("quest %d names someone %d levels away", q.t, apart))
+        seen = seen + 1
+        kinds[q.t] = true
+      end
+    end
+  end
+  H.ok(seen > 100, "quests still name guildies")
+  H.ok(kinds[104] and kinds[108] and kinds[201], "of every kind")
+  -- the rules are in every quest that names someone to play with
+  for _, id in ipairs(pack.ids) do
+    for _, role in ipairs(pack.templates[id].names) do
+      local rules = {}
+      for _, r in ipairs(role.rules) do rules[r[1]] = r[2] or true end
+      H.ok(rules.level_near or rules.level_below or rules.pair, "quest " .. id .. " can name someone of any level")
+      H.ok((rules.level_near or 0) <= 10, "quest " .. id)
+    end
+  end
+end)
+
+H.test("of those a quest could name, the closest in level comes first", function()
+  local week = afterCalibration()
+  -- the crafting quest is rolled first, and takes guildies up to 10 levels away
+  crafters({ Kiri = 35, Thorn = 35, Ash = 45, Bram = 60, Wren = 60, Moss = 60, Fern = 60, Rook = 60, Nox = 60, Pip = 60 })
+  local counts = {}
+  for _ = 1, 100 do
+    local q = Quests.Roll(week).quests[4]
+    local name = q.named[1] and ns.People.Name(q.named[1])
+    if name then counts[name] = (counts[name] or 0) + 1 end
+  end
+  H.ok((counts[full("Thorn")] or 0) > 20, "Thorn is on Kiri's own level")
+  H.eq(counts[full("Ash")], nil, "Ash is 10 levels away, and Thorn was free")
+end)
+
+H.test("quests for a new or low-geared guildie need one around the character's level", function()
+  local today = GO + 9
+  setup(today)
+  addNewMember(today)   -- Quill, level 20
+  local ctx = Quests.Context(ns.me, Time.week(today))
+  local function exists(near) return Blocks.CheckNeed(ctx, { "exists", "@new", near }) end
+  H.eq(exists(nil), true, "as 0.1.2 and older read it: anyone new")
+  H.eq(exists(10), false, "Kiri is 35 and Quill 20")
+  Roster.members[full("Quill")].level = 25
+  H.eq(exists(10), true)
+  Roster.members[full("Quill")].online, Roster.members[full("Quill")].lastOnlineDays = false, 5
+  H.eq(exists(10), false, "not seen for 5 days")
+end)
+
+H.test("gear nobody knows isn't low gear", function()
+  local today = GO + 9
+  setup(today)
+  local function card(name, ilvl)
+    local slots = {}
+    for i = 1, #Pieces.GEAR_SLOTS do slots[i] = ilvl end
+    Store.SetCard(Util.nameId(full(name)) % 100000, { updated = Time.now(), player = Util.nameId(full(name)) % 100000, version = "0.1.2",
+      dataVersion = 1, hours = 0, gold = 0, chars = { { name = full(name), level = 40, slots = slots, prof = {}, cook = 0, aid = 0, fish = 0 } } })
+  end
+  -- Moss, Fern and Rook wear something; the cards of the others give every slot as 0, as
+  -- 0.1.2 gave every character but the one being played
+  card("Moss", 45) card("Fern", 40) card("Rook", 22)
+  for _, n in ipairs({ "Thorn", "Bram", "Ash", "Wren" }) do card(n, 0) end
+  ns.Events.Fire("PINTO_DATA_CHANGED", nil, "test")
+  local low = Quests.LowGear(today)
+  local function key(n) return ns.People.PlayerOf(Util.nameId(full(n))) end
+  H.eq(low[key("Rook")], true, "the one with the worst gear")
+  for _, n in ipairs({ "Moss", "Fern", "Thorn", "Bram", "Ash", "Wren" }) do H.eq(low[key(n)], nil, n) end
+  H.eq(Blocks.WornLevel(full("Rook"), "INVTYPE_FEET"), 22)
+  H.eq(Blocks.WornLevel(full("Thorn"), "INVTYPE_FEET"), nil, "not known, rather than nothing worn")
+end)
+
+H.test("quest texts say WoW quest or Pinto quest, never just quest", function()
+  setup(GO + 2)
+  local pack = Pack.Get(Pack.Newest())
+  for _, id in ipairs(pack.ids) do
+    local text = pack.templates[id].text
+    for before in text:gmatch("(%S*)%s+[Qq]uests?%f[%A]") do
+      H.ok(before == "WoW" or before == "Pinto", string.format("quest %d: %s", id, text))
+    end
+    H.ok(not text:find("^[Qq]uest"), string.format("quest %d: %s", id, text))
+  end
+  -- Forever hides emotes from addons inside dungeons and raids
+  for _, id in ipairs({ 114, 115 }) do H.ok(pack.templates[id].text:lower():find("outside dungeons", 1, true), "quest " .. id) end
 end)
 
 H.finish()

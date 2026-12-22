@@ -1018,6 +1018,59 @@ H.test("the quest list's heading says whose quests they are", function()
   H.ok(#clients > 1)
 end)
 
+H.test("the X closes Pinto's windows in combat too", function()
+  local world, kiri = setup(1796349600)
+  local UI = kiri.ns.UI
+  local function click(win) win.close.scripts.OnClick(win.close) end
+  for _, combat in ipairs({ false, true }) do
+    kiri.combat = combat
+    UI.Open("full")
+    world:run(1)
+    click(UI.FullWindow())
+    H.eq(UI.FullWindow():IsShown(), false, "the full window, combat " .. tostring(combat))
+    H.eq(UI.Active(), nil)
+    UI.Open("small")
+    world:run(1)
+    click(UI.SmallWindow())
+    H.eq(UI.SmallWindow():IsShown(), false, "the small window, combat " .. tostring(combat))
+    H.eq(UI.Active(), nil)
+  end
+  -- and it opens again as usual
+  UI.Open("full")
+  H.eq(UI.FullWindow():IsShown(), true)
+  H.ok(errorsOf(kiri))
+end)
+
+H.test("the quest list says how far each part of a quest is", function()
+  local world, kiri = setup(1796349600)
+  local ns = kiri.ns
+  local week = ns.Time.week(ns.Time.day())
+  ns.Store.SetQuestSet(week, kiri.name, { created = 1, author = ns.Player.AccountId(), pack = ns.Pack.Newest(),
+    quests = { { t = 211, worth = 3, named = {} }, { t = 101, worth = 1, named = {} }, { t = 212, worth = 3, named = {} },
+      { t = 8, worth = 2, named = {} }, { t = 10, worth = 3, named = {} } } })
+  ns.Log.AddTrade("out", full("Thorn"), ns.Pieces.TRADE.crafted, 858, 1, { potion = true })
+  ns.UI.Open("full")
+  world:run(5)
+  local function shown(text)
+    for _, f in ipairs(kiri.frames) do
+      for _, r in ipairs(f.regions or {}) do
+        if r.kind == "FontString" and r.text == text and r:IsVisible() then return true end
+      end
+    end
+    return false
+  end
+  H.ok(shown("Progress: traded 1/3 · grouped 0/3"), "two parts: each with what it counts")
+  H.ok(shown("Progress: 0/5"), "one part: the count alone")
+  -- a full party's run with one of them given a potion so far
+  local s = ns.Log.Session(ns.Pieces.ACT.dungeon, 2959)
+  for _, n in ipairs({ "Thorn", "Bram", "Ash", "Wren" }) do s.members[full(n)], s.finalMembers[full(n)] = true, true end
+  s.final, s.bosses = true, 6
+  ns.Quests.Check()
+  world:run(2)
+  H.ok(shown("Progress: potions 1/4"), "who still needs a potion")
+  H.ok(errorsOf(kiri))
+end)
+
 H.test("the minimap button's tooltip says who counts as nearby, with no command typed", function()
   local _, kiri = setup(1796349600)
   local ns = kiri.ns

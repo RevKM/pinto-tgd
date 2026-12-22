@@ -2,6 +2,20 @@
 
 What changed in each release of Pinto, newest first.
 
+## 0.1.3
+
+- Trades count now. Pinto missed most of what you gave in a trade, so no Pinto quest with a trade in it ever finished: gifts you made, dishes, potions, materials, recipes, bags. The quests you have this week can still finish: trade again after updating.
+- A quest with several parts shows how far each part is, like "traded 2/3 · grouped 0/3". The potion quest shows how many of your party have theirs.
+- The X closes Pinto's windows in combat too.
+- Quests name guildies around your own level: within 5 levels for playing together, and within 10 when there's something to trade.
+- Quest texts say "WoW quest" when they mean the game's own quests.
+- Pinto knows the last boss of every dungeon, the nine new ones too, whatever language your game is in.
+- The dance and cheering quests now say "outside dungeons": the game hides emotes from Pinto in there.
+- Pinto forgot the gear, gold and professions of every character you weren't playing. That left him thinner and his hoard poorer than they should be, and he often couldn't find a crafter to name in a quest. Log in once on each of your characters to bring theirs back.
+- Setting up camp counts with the Iron Oven and with either side's Faction Banner. Leather and metal bars you made count as materials. Someone you invited counts when they join while you're in a dungeon. Putting something in the guild bank counts when the bank takes a few seconds.
+- Pinto keeps a short record of your last 20 trades, without names, to help fix trade tracking. It stays on your computer and is never shared.
+- The reworded quests and the closer levels come with the weekly quests from the next Monday on.
+
 ## 0.1.2
 
 - Pinto quests now say exactly what counts. "Turn in" means finishing WoW quests. Questing or a dungeon together counts after 10 minutes in a group. A guildie only has to be nearby in your group: they never need the same quest. "In all" means the amounts add up, like fish and ore together. "Other guildies" never counts you.

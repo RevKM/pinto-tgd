@@ -33,7 +33,7 @@ import ed25519  # noqa: E402
 
 RELEASE = os.path.join(TOOLS, "release.json")
 SIGNATURES = os.path.join(TOOLS, "signatures.json")
-ADDONS = os.environ.get("PINTO_ADDONS") or r"C:\Program Files\World of Warcraft\_forever_\Interface\AddOns"
+ADDONS = os.environ.get("PINTO_ADDONS") or r"H:\Program Files\World of Warcraft\_forever_\Interface\AddOns"
 LUA_PLACES = [r"C:\Program Files\Lua\bin\lua.exe"]
 
 

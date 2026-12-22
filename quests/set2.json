@@ -4,19 +4,19 @@
     {
       "id": 201, "worth": 2, "who": "anyone",
       "text": "Get {X}, a guild crafter, to make you something and trade it to you. Group with them for 10 minutes too, like to farm its materials.",
-      "names": [{"role": "X", "rules": [["online", 3], ["crafter"]]}],
+      "names": [{"role": "X", "rules": [["online", 3], ["level_near", 10], ["crafter"]]}],
       "goal": [["group", {"with": "X"}], ["receive", {"from": "X", "kind": "crafted"}]]
     },
     {
       "id": 202, "worth": 2, "who": "anyone",
-      "text": "Trade {X} a recipe they can learn, and quest or do a dungeon for 10 minutes with them in your group.",
-      "names": [{"role": "X", "rules": [["online", 3], ["professional"]]}],
+      "text": "Trade {X} a recipe they can learn, and do WoW quests or a dungeon for 10 minutes with them in your group.",
+      "names": [{"role": "X", "rules": [["online", 3], ["level_near", 10], ["professional"]]}],
       "goal": [["give", {"to": "X", "kind": "recipe"}], ["group", {"with": "X", "act": ["quest", "dungeon"]}]]
     },
     {
       "id": 203, "worth": 2, "who": "gatherers, and anyone for cloth",
       "text": "Loot 20 ore, herbs, leather or cloth in all with {X} nearby in your group, and trade 20 of them to {X}.",
-      "names": [{"role": "X", "rules": [["online", 3], ["uses_materials"]]}],
+      "names": [{"role": "X", "rules": [["online", 3], ["level_near", 10], ["uses_materials"]]}],
       "goal": [
         ["gather", {"count": 20, "kinds": ["loot:ore", "loot:herb", "loot:leather", "loot:cloth"], "with": "X"}],
         ["give", {"to": "X", "kind": "materials", "count": 20}]
@@ -36,8 +36,8 @@
     },
     {
       "id": 206, "worth": 2, "who": "tailors and leatherworkers",
-      "text": "Trade a bag you made to a new member, and quest or do a dungeon for 10 minutes with them in your group.",
-      "needs": [["profession", ["Tailoring", "Leatherworking"]], ["established"], ["exists", "@new"]],
+      "text": "Trade a bag you made to a new member, and do WoW quests or a dungeon for 10 minutes with them in your group.",
+      "needs": [["profession", ["Tailoring", "Leatherworking"]], ["established"], ["exists", "@new", 10]],
       "goal": [
         ["give", {"to": "@new", "kind": "crafted", "tags": ["bag"], "bind": "@B"}],
         ["group", {"with": "@B", "act": ["quest", "dungeon"]}]
@@ -46,7 +46,7 @@
     {
       "id": 207, "worth": 2, "who": "blacksmiths, leatherworkers, tailors and engineers",
       "text": "Make a low-geared member an upgrade, gear better than what they wear in that slot, and trade it to them. Then run a dungeon with them and at least one more guildie.",
-      "needs": [["profession", ["Blacksmithing", "Leatherworking", "Tailoring", "Engineering"]], ["level", 13], ["exists", "@low"]],
+      "needs": [["profession", ["Blacksmithing", "Leatherworking", "Tailoring", "Engineering"]], ["level", 13], ["exists", "@low", 10]],
       "goal": [
         ["give", {"to": "@low", "kind": "crafted", "upgrade": true, "bind": "@L"}],
         ["dungeon", {"with": "@L", "guildies": 2}]
@@ -69,7 +69,7 @@
     },
     {
       "id": 210, "worth": 2, "who": "anyone with Cooking",
-      "text": "Cook for the gang: trade a dish you cooked to 3 guildies, then quest or do a dungeon for 10 minutes with all 3 in your group at once.",
+      "text": "Cook for the gang: trade a dish you cooked to 3 guildies, then do WoW quests or a dungeon for 10 minutes with all 3 in your group at once.",
       "needs": [["secondary", "cook"]],
       "goal": [
         ["give", {"kind": "crafted", "tags": ["food"], "distinct": 3, "bind": "@C"}],
@@ -78,7 +78,7 @@
     },
     {
       "id": 211, "worth": 3, "who": "crafters",
-      "text": "Make something useful for 3 different guildies and trade it to them, then quest or do a dungeon for 10 minutes with each.",
+      "text": "Make something useful for 3 different guildies and trade it to them, then do WoW quests or a dungeon for 10 minutes with each.",
       "needs": [["crafter"]],
       "goal": [
         ["give", {"kind": "crafted", "distinct": 3, "bind": "@M"}],
@@ -111,7 +111,13 @@
     "High Inquisitor Whitemane", "Amnennar the Coldbringer", "Archaedas", "Chief Ukorz Sandscalp",
     "Princess Theradras", "Shade of Eranikus", "Emperor Dagran Thaurissan", "Overlord Wyrmthalak",
     "General Drakkisath", "Alzzin the Wildshaper", "Prince Tortheldrin", "King Gordok",
-    "Darkmaster Gandling", "Baron Rivendare", "Balnazzar"
+    "Darkmaster Gandling", "Baron Rivendare", "Balnazzar",
+    "Durgen Dirgehammer", "Rath'mael", "Relic Guardian", "Shade of the Archmage", "Min'loth the Serpent",
+    "Overseer Mugg", "Blazeroar", "Varrox Bleakhoof", "Nanaya"
   ],
-  "finalBossIds": [2755]
+  "finalBossIds": [
+    2733, 2734, 2735, 592, 2747, 2755, 2760, 2767, 2891, 2910, 2772, 2940, 2778, 447, 448, 450, 2779, 2785, 554, 600,
+    429, 493, 2959, 3584, 2790, 275, 3069, 346, 361, 368, 2801, 478, 484,
+    3496, 3354, 3482, 3303, 3479, 3451, 3409, 3334, 3502
+  ]
 }

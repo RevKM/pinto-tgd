@@ -365,8 +365,9 @@ Activity.GatherKind = gatherKind
 -- Camping on Forever: a campfire from a campfire kit (Cooking), then camp features, each
 -- placed near a campfire from a profession's camp item. Each is known by the spell its
 -- item casts when used: crafting the item is another spell, which can carry the same
--- name, and doesn't count. The ids are from Wowhead's Forever database; for a camp item
--- whose spell isn't among them, the client says which spell it casts. A feature added
+-- name, and doesn't count. The ids are from the client's own item tables (docs/dev.md says
+-- where to look them up); for a camp item whose spell isn't among them, the client says
+-- which spell it casts. A feature added
 -- within 15 minutes of the player lighting a campfire, about as long as a campsite lasts,
 -- with guildies nearby in the group, is noted as a camp.
 local CAMPFIRES = {
@@ -382,15 +383,16 @@ local FEATURES = {
   [1307230] = true, [1307395] = true, [1307391] = true,     -- Camp Tent, Tanning Rack, Sewing Machine
   [1307254] = true, [1307386] = true, [1307264] = true,     -- Lodestone, Rock Garden, Molten Foundry
   [1307229] = true, [1307243] = true, [1307397] = true,     -- Camp Chair, Field Guide, Trapper's Workbench
-  [1307240] = true, [1307393] = true, [1307255] = true,     -- Faction Banner, Spinning Wheel, Loom
-  [1307257] = true,                                         -- Cookie's Feast
+  [1307240] = true, [1307239] = true,                       -- Faction Banner, one for each side
+  [1307393] = true, [1307255] = true,                       -- Spinning Wheel, Loom
+  [1307257] = true, [1307226] = true,                       -- Cookie's Feast, Iron Oven
   [1307244] = true, [1307396] = true, [1307265] = true,     -- First Aid Kit, Toxin Study, Plague Doctor's Laboratory
   [1307245] = true, [1307247] = true, [1307246] = true,     -- Fish Bowl, Fishing Rack, Fishing Hut
 }
 local CAMPFIRE_KITS = { 279981, 279961, 279974 }
 local FEATURE_ITEMS = { 279956, 279970, 279990, 279944, 279988, 279955, 279976, 279985, 279987, 279950,
   279949, 279989, 279962, 279964, 279947, 279978, 279941, 279945, 279960, 279948, 279952, 279979, 279969,
-  279938, 279972, 279943, 279959, 279957, 279982, 279968, 279940, 279951, 279967, 279965, 279966 }
+  279938, 279972, 279973, 279943, 279959, 279957, 279982, 279968, 279940, 279951, 279967, 279965, 279966 }
 local CAMP_WINDOW = 900
 local lastFire                          -- GetTime() of the player's last campfire
 local itemSpells, itemSpellsAt, itemsMissing = nil, 0, false

@@ -98,8 +98,12 @@ function UI.Window(name, width, height)
       insets = { left = 6, right = 6, top = 6, bottom = 6 },
     })
   end
+  -- The button's own click goes through the game's HideUIPanel, which Forever refuses to
+  -- addons in combat, so the window stayed open. It isn't one of the game's panels: it
+  -- just hides.
   local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
   close:SetPoint("TOPRIGHT", -2, -2)
+  close:SetScript("OnClick", function() f:Hide() end)
   f.close = close
   f:Hide()
   if name and UISpecialFrames then table.insert(UISpecialFrames, name) end

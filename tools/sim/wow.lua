@@ -13,6 +13,12 @@
 --   kiri:logout()                 -- fires PLAYER_LOGOUT and keeps its SavedVariables
 --   kiri:crash()                  -- goes offline without saving
 --
+-- A trade, with the events in the order Forever sends them (the probe noted them):
+--   kiri:openTrade(wow.full("Thorn"))
+--   kiri:offer("mine", 1, { link = "item:2592 class:7:5", count = 10 })   -- nil takes it back
+--   kiri:accept(1, 0)             -- who accepts now: the player, the other side
+--   kiri:finishTrade()            -- or kiri:cancelTrade()
+--
 -- The network follows Blizzard's rules: GUILD messages reach every online guildie
 -- including the sender, WHISPER reaches one character, at most 255 bytes, no zero
 -- bytes, and each sender gets a burst of 10 messages then 1 per second per prefix.
@@ -555,7 +561,9 @@ function Client:makeEnv()
 
   -- character details the tracking reads. Test item links carry what the client would
   -- know about the item: "item:2589 class:7:5 equip:INVTYPE_BAG ilvl:20".
-  env.GetInventoryItemLink = function(_, slot) return c.gear and c.gear[slot] end
+  -- From PLAYER_LOGOUT on, Forever has let go of the character: no gear, gold or
+  -- professions, though its level is still there (c.leaving).
+  env.GetInventoryItemLink = function(_, slot) return not c.leaving and c.gear and c.gear[slot] or nil end
   local items = {
     GetItemInfo = function() return nil end,
     GetItemInfoInstant = function(link)
@@ -581,6 +589,7 @@ function Client:makeEnv()
   -- client lists them through GetProfessions, the way Forever does, and has no skill lines.
   if c.opts.professions then
     env.GetProfessions = function()
+      if c.leaving then return nil end
       local primary, slot = {}, {}
       for i, s in ipairs(c.skills or {}) do
         if s.name == "Fishing" then slot.fish = i
@@ -595,10 +604,10 @@ function Client:makeEnv()
       return s.name, 0, s.rank, 300, 0, 0, wow.SKILL_LINES[s.name]
     end
   else
-    env.GetNumSkillLines = function() return c.skills and #c.skills or 0 end
+    env.GetNumSkillLines = function() return not c.leaving and c.skills and #c.skills or 0 end
     env.GetSkillLineInfo = function(i) local s = c.skills[i]; return s.name, false, true, s.rank end
   end
-  env.GetMoney = function() return c.copper or 0 end
+  env.GetMoney = function() return not c.leaving and c.copper or 0 end
   -- the Forever client has no GetSpellInfo, only C_Spell
   env.C_Spell = {
     GetSpellName = function(id) return wow.SPELLS[id] end,
@@ -651,6 +660,25 @@ function Client:makeEnv()
       return { professionID = c.tradeSkill and wow.SKILL_LINES[c.tradeSkill] or 0, professionName = c.tradeSkill or "" }
     end,
   }
+  -- the trade window, while one is open: c.table = { mine, theirs }, each { [slot] = { link,
+  -- count, enchant, quest } }, slot 7 being the one whose item isn't traded. As on Forever,
+  -- the player's side gives name, icon, count, quality, enchant, transmog lost, bound, item
+  -- id; the other side name, icon, count, quality, usable, enchant, item id. An item with
+  -- unknown = true is one the client hasn't loaded yet: it has no link.
+  local function onTable(side, i) return c.table and c.table[side][i] end
+  local function linkOf(it) return it and not it.unknown and it.link or nil end
+  env.GetTradePlayerItemLink = function(i) return linkOf(onTable("mine", i)) end
+  env.GetTradeTargetItemLink = function(i) return linkOf(onTable("theirs", i)) end
+  env.GetTradePlayerItemInfo = function(i)
+    local it = onTable("mine", i)
+    if not it then return nil, nil, 0, 0, nil, nil, nil, 0 end
+    return "Item", 0, it.count or 1, 1, it.enchant, it.quest or false, false, 0
+  end
+  env.GetTradeTargetItemInfo = function(i)
+    local it = onTable("theirs", i)
+    if not it then return nil, nil, 0, 0, nil, nil, 0 end
+    return "Item", 0, it.count or 1, 1, true, it.enchant, 0
+  end
   env.ERR_GUILD_JOIN_S = "%s has joined the guild."
   env.ERR_TRADE_COMPLETE = "Trade complete."
   env.LOOT_ITEM_SELF = "You receive loot: %s."
@@ -671,6 +699,11 @@ function Client:makeEnv()
     env.CreateFrame = function(kind, name, parent, template)
       local f = U.CreateFrame(kind, name, parent, template)
       c.frames[#c.frames + 1] = f
+      -- the game's close button closes its window through HideUIPanel, which Forever
+      -- refuses to addons while the player is in combat
+      if template == "UIPanelCloseButton" then
+        f.scripts.OnClick = function(self) if not c.combat then self:GetParent():Hide() end end
+      end
       f.RegisterEvent = function(self, e)
         if wow.FORBIDDEN[e] then
           c.forbidden[#c.forbidden + 1] = e
@@ -688,9 +721,55 @@ function Client:makeEnv()
   return env
 end
 
+-- Trades ---------------------------------------------------------------------------
+
+function Client:openTrade(who)
+  self.unitMap = self.unitMap or {}
+  self.unitMap.NPC = who
+  self.table = { mine = {}, theirs = {} }
+  self:fire("TRADE_SHOW")
+end
+
+function Client:offer(side, slot, item)
+  self.table[side][slot] = item
+  self:fire(side == "mine" and "TRADE_PLAYER_ITEM_CHANGED" or "TRADE_TARGET_ITEM_CHANGED", slot)
+end
+
+function Client:accept(mine, theirs)
+  self:fire("TRADE_ACCEPT_UPDATE", mine, theirs)
+end
+
+local function closeTrade(c)
+  -- Forever says it twice
+  c:fire("TRADE_CLOSED")
+  c:fire("TRADE_CLOSED")
+  c.table = nil
+end
+
+-- The given items leave the player's bags first, so their side of the window empties, with
+-- an event for each slot; then the game says the trade is complete. The other side's items
+-- stay in the window until it closes. When the other side accepts last, there's no accept
+-- event for it.
+function Client:finishTrade()
+  local gone = {}
+  for i = 1, 6 do
+    if self.table.mine[i] then gone[#gone + 1] = i end
+    self.table.mine[i] = nil
+  end
+  for _, i in ipairs(gone) do self:fire("TRADE_PLAYER_ITEM_CHANGED", i) end
+  self:fire("UI_INFO_MESSAGE", 251, self.env and self.env.ERR_TRADE_COMPLETE or "Trade complete.")
+  closeTrade(self)
+end
+
+function Client:cancelTrade()
+  self:fire("UI_INFO_MESSAGE", 250, "Trade canceled.")
+  closeTrade(self)
+end
+
 function Client:login()
   assert(not self.online, self.name .. " is already online")
   self.online = true
+  self.leaving = false
   self.frames = {}
   self.tokens = {}
   self.prefixes = {}
@@ -779,6 +858,7 @@ end
 
 function Client:logout()
   if not self.online then return end
+  self.leaving = true
   self:fire("PLAYER_LOGOUT")
   self.saved = H.deepCopy(self.env.PintoTGD_DB)
   self.online = false

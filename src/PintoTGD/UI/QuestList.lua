@@ -138,11 +138,18 @@ function QuestList.SetRowHeight(r, h)
   QuestList.Layout()
 end
 
+-- A quest with one part shows how far it is: "Progress: 3/5". One with several says what
+-- each number counts, also a part that's done in one go: "Progress: traded 1/3 · grouped
+-- 0/3". So does a part that counts something else than usual, like potions handed out.
 local function progressNote(p)
   if not p then return nil end
   local parts = {}
   for _, b in ipairs(p) do
-    if b.need > 1 then parts[#parts + 1] = string.format("%d/%d", b.have, b.need) end
+    if b.what and (#p > 1 or b.what == "potions") then
+      parts[#parts + 1] = string.format("%s %d/%d", b.what, b.have, b.need)
+    elseif b.need > 1 then
+      parts[#parts + 1] = string.format("%d/%d", b.have, b.need)
+    end
   end
   if #parts == 0 then return nil end
   return "Progress: " .. table.concat(parts, " · ")

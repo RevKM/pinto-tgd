@@ -3,7 +3,7 @@
   "templates": [
     {
       "id": 101, "worth": 1,
-      "text": "Turn in 5 quests with a guildie nearby in your group.",
+      "text": "Turn in 5 WoW quests with a guildie nearby in your group.",
       "goal": [["turnins", {"count": 5}]]
     },
     {
@@ -29,34 +29,34 @@
     {
       "id": 105, "worth": 1,
       "text": "Run a dungeon with a guildie whose gear is low for their level.",
-      "needs": [["level", 13], ["exists", "@low"]],
+      "needs": [["level", 13], ["exists", "@low", 10]],
       "goal": [["dungeon", {"with": "@low"}]]
     },
     {
       "id": 106, "worth": 2,
-      "text": "Turn in a quest marked Elite or Group with at least 2 guildies nearby in your group.",
+      "text": "Turn in a WoW quest marked Elite or Group with at least 2 guildies nearby in your group.",
       "goal": [["turnins", {"count": 1, "group": true, "guildies": 2}]]
     },
     {
       "id": 107, "worth": 2,
-      "text": "Ask {X} for help: they often bring guildies together. Quest or do a dungeon for 10 minutes with {X} in your group.",
+      "text": "Ask {X} for help: they often bring guildies together. Do WoW quests or a dungeon for 10 minutes with {X} in your group.",
       "needs": [["new"]],
-      "names": [{"role": "X", "rules": [["online", 3], ["addon"], ["established"], ["bridger"]]}],
+      "names": [{"role": "X", "rules": [["online", 3], ["level_near", 10], ["addon"], ["established"], ["bridger"]]}],
       "goal": [["group", {"with": "X", "act": ["quest", "dungeon"]}]]
     },
     {
       "id": 108, "worth": 3,
-      "text": "Bring {X} and {Y} together: they've never grouped. Quest or do a dungeon for 10 minutes with both in your group.",
+      "text": "Bring {X} and {Y} together: they've never grouped. Do WoW quests or a dungeon for 10 minutes with both in your group.",
       "names": [
-        {"role": "X", "rules": [["online", 3]]},
-        {"role": "Y", "rules": [["online", 3], ["never_with", "X"]]}
+        {"role": "X", "rules": [["online", 3], ["level_near", 5]]},
+        {"role": "Y", "rules": [["online", 3], ["level_near", 5], ["never_with", "X"]]}
       ],
       "goal": [["group", {"with": ["X", "Y"], "act": ["quest", "dungeon"]}]]
     },
     {
       "id": 109, "worth": 2,
-      "text": "Quest for 10 minutes with a new member in your group.",
-      "needs": [["established"], ["exists", "@new"]],
+      "text": "Do WoW quests for 10 minutes with a new member in your group.",
+      "needs": [["established"], ["exists", "@new", 10]],
       "goal": [["group", {"with": "@new", "act": ["quest"]}]]
     },
     {
@@ -84,13 +84,13 @@
     },
     {
       "id": 114, "worth": 2,
-      "text": "Use /dance with 3 guildies nearby in your group, all within one minute.",
+      "text": "Outside dungeons, use /dance with 3 guildies nearby in your group, all within one minute.",
       "needs": [["locale", "en"]],
       "goal": [["dance", {"guildies": 3}]]
     },
     {
       "id": 115, "worth": 2,
-      "text": "Be jolly together: use /cheer, /clap or /congratulate with 3 guildies nearby in your group, all within one minute. Any mix counts.",
+      "text": "Be jolly together: outside dungeons, use /cheer, /clap or /congratulate with 3 guildies nearby in your group, all within one minute. Any mix counts.",
       "needs": [["locale", "en"]],
       "goal": [["jolly", {"guildies": 3}]]
     }

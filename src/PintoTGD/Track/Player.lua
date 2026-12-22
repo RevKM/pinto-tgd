@@ -91,17 +91,34 @@ local function readSkills()
   return prof, other.cook, other.aid, other.fish
 end
 
+-- An answer with nothing in it never replaces what's known: while a character is loading or
+-- logging out, the client has no gear, no gold and no professions for it. (Until 0.1.2
+-- Pinto read them once more at logout, so on Forever every character but the one being
+-- played lost all three, on the shared card too.)
 function Player.Refresh()
   if not ns.me then return end
   local d = db()
   d.chars = d.chars or {}
   local c = d.chars[ns.me] or {}
   c.level = UnitLevel("player") or c.level or 1
-  c.slots = readGear()
-  c.prof, c.cook, c.aid, c.fish = readSkills()
-  c.copper = GetMoney and GetMoney() or c.copper or 0
+  local slots = readGear()
+  local prof, cook, aid, fish = readSkills()
+  local copper = GetMoney and GetMoney() or 0
+  local geared = Player.GearKnown(slots)
+  if geared or not c.slots then c.slots = slots end
+  if #prof > 0 or cook + aid + fish > 0 or not c.prof then c.prof, c.cook, c.aid, c.fish = prof, cook, aid, fish end
+  if geared or copper > 0 or not c.copper then c.copper = copper end
   c.guild = Store.slotKey()
   d.chars[ns.me] = c
+end
+
+-- Whether gear slots say anything about a character. All of them 0 means the gear isn't
+-- known: that's how cards up to 0.1.2 gave every character but the one being played.
+function Player.GearKnown(slots)
+  for _, v in pairs(slots or {}) do
+    if v > 0 then return true end
+  end
+  return false
 end
 
 function Player.Current()
@@ -264,5 +281,4 @@ function Player.Init()
   Events.On("PLAYER_EQUIPMENT_CHANGED", function() Player.Changed(10) end)
   Events.On("SKILL_LINES_CHANGED", function() Player.Changed(10) end)
   Events.On("PLAYER_MONEY", function() Player.Changed(60) end)
-  Events.On("PLAYER_LOGOUT", function() Player.Refresh() end)
 end

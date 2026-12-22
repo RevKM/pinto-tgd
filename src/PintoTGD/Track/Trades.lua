@@ -11,7 +11,8 @@ ns.Trades = Trades
 local Store, Pieces, Compat, Time, Events, Log, Util = ns.Store, ns.Pieces, ns.Compat, ns.Time, ns.Events, ns.Log, ns.Util
 local TRADE = Pieces.TRADE
 
-local partner, snapshot, completed
+-- The trade that's open: { partner, offer, agreed, reopened, done, steps } (see below)
+local deal
 
 -- Crafting ---------------------------------------------------------------------------
 
@@ -72,14 +73,15 @@ function Trades.Classify(link, mine)
     tags.ilvl = Compat.ItemLevel(link)
     tags.equipLoc = equipLoc
   end
+  -- leather and metal bars can be crafted too: the tag says it's a material either way
+  tags.material = ns.Activity.MaterialKind(link)
   local kind
   if classID == 9 then
     kind = TRADE.recipe
   elseif crafted then
     kind = TRADE.crafted
-  elseif ns.Activity.MaterialKind(link) then
+  elseif tags.material then
     kind = TRADE.materials
-    tags.material = ns.Activity.MaterialKind(link)
   end
   return kind, id, tags
 end
@@ -98,18 +100,20 @@ local function slotEnchant(...)
   return nil
 end
 
+-- What's on the table now, by slot.
+local SLOTS = 6
 local function take()
   local s = { mine = {}, theirs = {} }
-  for i = 1, 6 do
+  for i = 1, SLOTS do
     local link = GetTradePlayerItemLink(i)
     if link then
       local _, _, count = GetTradePlayerItemInfo(i)
-      s.mine[#s.mine + 1] = { link = link, count = count or 1 }
+      s.mine[i] = { link = link, count = count or 1 }
     end
     link = GetTradeTargetItemLink(i)
     if link then
       local _, _, count = GetTradeTargetItemInfo(i)
-      s.theirs[#s.theirs + 1] = { link = link, count = count or 1 }
+      s.theirs[i] = { link = link, count = count or 1 }
     end
   end
   -- the "will not be traded" slot: an enchant applied to the other side's item
@@ -117,6 +121,45 @@ local function take()
   s.enchantedMine = slotEnchant(GetTradePlayerItemInfo(7)) ~= nil
   s.enchantTheirItem = GetTradeTargetItemLink(7)
   return s
+end
+
+-- What a trade hands over is what was on the table when somebody accepted it. When the
+-- trade goes through, the client first takes the given items out of the player's own slots
+-- and says they changed, and only then says "Trade complete.": whoever reads the window at
+-- that point finds nothing given. Pinto did until 0.1.2, and missed about 3 in 4 of the
+-- trades its own player gave. So the offer is kept from the accept on, and a slot that
+-- empties after it changes nothing. Taking something back for real ends the accept, and
+-- the next accept says what's agreed then.
+local function step(text)
+  if #deal.steps < 40 then deal.steps[#deal.steps + 1] = text end
+end
+
+-- Adds what the window shows now to what was agreed: an item the client could name only
+-- now. A slot that's empty now stays as it was agreed.
+local function fill(agreed, now)
+  for i = 1, SLOTS do
+    agreed.mine[i] = now.mine[i] or agreed.mine[i]
+    agreed.theirs[i] = now.theirs[i] or agreed.theirs[i]
+  end
+  if now.enchantedTheirs then agreed.enchantedTheirs, agreed.enchantTheirItem = true, now.enchantTheirItem end
+  if now.enchantedMine then agreed.enchantedMine = true end
+end
+
+local function look()
+  deal.partner = deal.partner or Compat.UnitFullName("NPC")
+  deal.offer = take()
+  if deal.agreed and not deal.reopened then fill(deal.agreed, deal.offer) end
+end
+
+local function onAccept(mine, theirs)
+  if not deal or deal.done then return end
+  look()
+  step(string.format("accept %s/%s", tostring(mine), tostring(theirs)))
+  if mine ~= 1 and theirs ~= 1 then
+    deal.reopened = true
+  elseif not deal.agreed or deal.reopened then
+    deal.agreed, deal.reopened = Util.copy(deal.offer), nil
+  end
 end
 
 local function record(dir, who, kind, id, count, tags)
@@ -128,15 +171,27 @@ local function record(dir, who, kind, id, count, tags)
 end
 
 local function complete()
-  if completed or not snapshot or not partner or not Time.isLive() then return end
-  completed = true
-  if not ns.Roster.Get(partner) then return end
-  for _, it in ipairs(snapshot.mine) do
-    local kind, id, tags = Trades.Classify(it.link, true)
+  if not deal or deal.done or not Time.isLive() then return end
+  deal.done = true
+  step("complete")
+  local partner, offer = deal.partner, deal.agreed or deal.offer
+  local member = partner ~= nil and ns.Roster.Get(partner) ~= nil
+  -- the trace is only a record: a fault in it must never stop the tracking
+  if ns.Trace and ns.Trace.Trade then
+    local ok, err = pcall(ns.Trace.Trade, deal.steps, member, offer, take())
+    if not ok then ns.report(err) end
+  end
+  if not member then return end
+  for i = 1, SLOTS do
+    local it = offer.mine[i]
+    local kind, id, tags
+    if it then kind, id, tags = Trades.Classify(it.link, true) end
     if kind then record("out", partner, kind, id, it.count, tags) end
   end
-  for _, it in ipairs(snapshot.theirs) do
-    local kind, id, tags = Trades.Classify(it.link, false)
+  for i = 1, SLOTS do
+    local it = offer.theirs[i]
+    local kind, id, tags
+    if it then kind, id, tags = Trades.Classify(it.link, false) end
     -- the giver's addon reports crafted items; here only what this side can see
     if kind == TRADE.materials or kind == TRADE.recipe then
       record("in", partner, kind, id, it.count, tags)
@@ -144,11 +199,11 @@ local function complete()
       Log.AddTrade("in", partner, nil, id, it.count, tags or {})
     end
   end
-  if snapshot.enchantedTheirs then
-    local id = Compat.ItemID(snapshot.enchantTheirItem) or 0
+  if offer.enchantedTheirs then
+    local id = Compat.ItemID(offer.enchantTheirItem) or 0
     record("out", partner, TRADE.enchant, id, 1, {})
   end
-  if snapshot.enchantedMine then
+  if offer.enchantedMine then
     Log.AddTrade("in", partner, TRADE.enchant, 0, 1, {})
   end
 end
@@ -161,17 +216,29 @@ end
 
 function Trades.Init()
   Events.On("TRADE_SHOW", function()
-    partner = Compat.UnitFullName("NPC")
-    snapshot, completed = take(), false
+    deal = { steps = {} }
+    look()
+    step("open")
   end)
-  for _, e in ipairs({ "TRADE_PLAYER_ITEM_CHANGED", "TRADE_TARGET_ITEM_CHANGED", "TRADE_ACCEPT_UPDATE" }) do
-    Events.On(e, function()
-      if partner and not completed then snapshot = take() end
+  for event, side in pairs({ TRADE_PLAYER_ITEM_CHANGED = "mine", TRADE_TARGET_ITEM_CHANGED = "theirs" }) do
+    Events.On(event, function(slot)
+      if not deal or deal.done then return end
+      look()
+      -- the enchant slot isn't an item handed over
+      if type(slot) == "number" and slot <= SLOTS then
+        step(string.format("%s %d %s", side, slot, deal.offer[side][slot] and "item" or "empty"))
+      end
     end)
   end
+  Events.On("TRADE_ACCEPT_UPDATE", onAccept)
   Events.On("UI_INFO_MESSAGE", onInfo)
   Events.On("TRADE_CLOSED", function()
-    ns.After(0.5, function() partner, snapshot = nil, nil end)
+    -- "Trade complete." may come just after the window closes. Only this trade ends here:
+    -- the next one can open before the half second is over.
+    local closing = deal
+    ns.After(0.5, function()
+      if deal == closing then deal = nil end
+    end)
   end)
   Events.On("CHAT_MSG_LOOT", onLoot)
 end
